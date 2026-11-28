@@ -1,0 +1,32 @@
+{
+  "registros_entrenamiento": 8000,
+  "registros_prueba": 2000,
+  "fallas_en_prueba": 68,
+  "recall": 0.8382,
+  "precision": 0.8382,
+  "f1": 0.8382,
+  "roc_auc": 0.9819,
+  "f1_validacion_cruzada_media": 0.839,
+  "f1_validacion_cruzada_desv": 0.0138,
+  "matriz_confusion": {
+    "verdaderos_negativos": 1921,
+    "falsos_positivos": 11,
+    "falsos_negativos": 11,
+    "verdaderos_positivos": 57
+  },
+  "importancia_variables": {
+    "velocidad_rpm": 0.2175,
+    "potencia_w": 0.1874,
+    "torque_nm": 0.1751,
+    "desgaste_min": 0.1451,
+    "sobreesfuerzo": 0.1099,
+    "delta_temp_k": 0.0825,
+    "temp_aire_k": 0.0466,
+    "temp_proceso_k": 0.0265,
+    "tipo_M": 0.0044,
+    "tipo_L": 0.0035,
+    "tipo_H": 0.0015
+  },
+  "fecha_entrenamiento": "2026-11-28 14:06",
+  "modelo": "RandomForestClassifier (200 árboles, class_weight='balanced')"
+}

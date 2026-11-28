@@ -1,0 +1,56 @@
+"""T03 - Pruebas: cada herramienta se compara contra pandas sobre el CSV limpio.
+No usan internet: cargan ai4i2020_limpio.csv e inyectan los datos."""
+import pandas as pd
+import pytest
+
+from herramientas import consultas as c
+
+CSV = pd.read_csv("ai4i2020_limpio.csv")
+
+
+@pytest.fixture(autouse=True)
+def datos():
+    c.establecer_datos(CSV)
+
+
+def test_kpis_totales():
+    k = c.kpis_generales()
+    assert k["registros"] == 10000
+    assert k["fallas"] == 339
+    assert k["tasa_falla_pct"] == 3.39
+
+
+def test_kpis_por_tipo():
+    assert c.kpis_generales("L")["fallas"] == 235
+    assert c.kpis_generales("m")["fallas"] == 83      # acepta minúscula
+    assert c.kpis_generales("H")["fallas"] == 21
+
+
+def test_tipo_invalido_devuelve_error():
+    assert "error" in c.kpis_generales("X")
+
+
+def test_pareto_orden_y_totales():
+    p = c.pareto_modos_falla()
+    assert [x["modo"] for x in p] == ["HDF", "OSF", "PWF", "TWF", "RNF"]
+    assert [x["casos"] for x in p] == [115, 98, 95, 46, 19]
+    assert p[-1]["acumulado"] == 100.0
+
+
+def test_comparar_tipos_coincide_con_pandas():
+    esperado = CSV.groupby("tipo")["falla_maquina"].mean().mul(100).round(2).to_dict()
+    for fila in c.comparar_tipos():
+        assert fila["tasa_falla_pct"] == esperado[fila["tipo"]]
+
+
+def test_falla_vs_normal_torque():
+    fila = next(x for x in c.comparar_falla_vs_normal() if x["variable"] == "torque_nm")
+    assert fila["con_falla"] > fila["sin_falla"]
+    assert fila["con_falla"] == round(CSV[CSV.falla_maquina == 1].torque_nm.mean(), 2)
+
+
+def test_estadisticas_variable():
+    e = c.estadisticas_variable("desgaste_min", "1")
+    assert e["n"] == 339
+    assert e["media"] == round(CSV[CSV.falla_maquina == 1].desgaste_min.mean(), 2)
+    assert "error" in c.estadisticas_variable("no_existe")
