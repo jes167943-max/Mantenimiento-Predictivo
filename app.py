@@ -25,7 +25,7 @@ AZUL, ROJO, GRIS, VERDE, AMBAR = "#2563eb", "#dc2626", "#94a3b8", "#16a34a", "#d
 
 st.markdown("""
 <style>
-.block-container {padding-top: 1.6rem;}
+.block-container {padding-top: 3.2rem;}
 .insignia {display:inline-block; padding:2px 10px; margin-right:6px; border-radius:12px;
            font-size:0.78rem; background:#e0e7ff; color:#1e3a8a;}
 .riesgo {padding:18px; border-radius:12px; color:white; text-align:center;}

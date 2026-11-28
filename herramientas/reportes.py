@@ -2,6 +2,7 @@
 import json
 import os
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import matplotlib
 matplotlib.use("Agg")
@@ -20,10 +21,15 @@ from herramientas import consultas as c
 GRAFICOS = ("pareto", "tasa_por_tipo", "falla_vs_normal", "torque_vs_velocidad")
 AZUL, ROJO, GRIS = "#2563eb", "#dc2626", "#94a3b8"
 _ultimo = {"grafico": None, "pdf": None}
+ZONA_LIMA = ZoneInfo("America/Lima")  # Streamlit Cloud usa UTC; el reporte debe mostrar la hora de Perú
+
+
+def _ahora():
+    return datetime.now(ZONA_LIMA)
 
 
 def _marca():
-    return datetime.now().strftime("%Y%m%d_%H%M%S")
+    return _ahora().strftime("%Y%m%d_%H%M%S")
 
 
 def generar_grafico(tipo_grafico: str = "pareto") -> dict:
@@ -125,7 +131,7 @@ def generar_pdf(pregunta: str) -> dict:
     e = []
     e.append(Paragraph("Reporte de Mantenimiento Predictivo", estilos["Title"]))
     e.append(Paragraph(f"Consulta: {pregunta or '-'}<br/>Emitido: "
-                       f"{datetime.now().strftime('%d/%m/%Y %H:%M')} - Fuente: Supabase "
+                       f"{_ahora().strftime('%d/%m/%Y %H:%M')} (hora de Lima) - Fuente: Supabase "
                        f"(tabla {config.TABLA}, conjunto AI4I 2020)", estilos["Normal"]))
     e.append(Spacer(1, 10))
 
