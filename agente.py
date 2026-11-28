@@ -145,6 +145,22 @@ def _solo_valores_del_usuario(funcion, texto_usuario: str, campo: str):
     return envoltura
 
 
+# Palabras de la pregunta -> herramientas que el agente DEBE consultar antes de responder
+_RUTAS = [
+    (r"log[ií]stic", "detalle_modelo_clasificacion(modelo='regresion_logistica')"),
+    (r"[áa]rbol", "detalle_modelo_clasificacion(modelo='arbol_decision')"),
+    (r"random\s*forest|bosque", "detalle_modelo_clasificacion(modelo='random_forest')"),
+    (r"m[uú]ltiple", "regresion_lineal_multiple"),
+    (r"regresi[oó]n\s+lineal(?!\s+m[uú]ltiple)|lineal\s+simple", "regresion_lineal_simple"),
+    (r"compar\w*\s+(los\s+)?modelos", "comparar_modelos"),
+]
+
+
+def _herramientas_obligatorias(pregunta: str) -> list:
+    texto = (pregunta or "").lower()
+    return list(dict.fromkeys(h for patron, h in _RUTAS if re.search(patron, texto)))
+
+
 def _crear_cliente():
     from groq import Groq
     if not config.GROQ_API_KEY:
@@ -168,6 +184,12 @@ def consultar_agente(pregunta: str, historial=None, cliente=None, permitir_teleg
             "error": "Se alcanzó el límite de envíos a Telegram de esta sesión."}
 
     mensajes = [{"role": "system", "content": SYSTEM_PROMPT}]
+    obligatorias = _herramientas_obligatorias(pregunta)
+    if obligatorias:
+        mensajes.append({"role": "system", "content": (
+            "Para esta pregunta consulta OBLIGATORIAMENTE estas herramientas antes de responder y explica cada "
+            "modelo con SUS resultados reales (métricas, coeficientes, reglas o ecuación), no con teoría general "
+            "ni ejemplos inventados: " + "; ".join(obligatorias) + ".")})
     mensajes += [m for m in (historial or [])[-6:] if m.get("role") in ("user", "assistant")]
     mensajes.append({"role": "user", "content": pregunta})
     trazas = []

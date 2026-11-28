@@ -4,6 +4,7 @@ Ejecutar en local:   streamlit run app.py
 """
 import json
 import os
+import re
 import time
 
 import altair as alt
@@ -33,6 +34,12 @@ st.markdown("""
 .riesgo .nivel {font-size:2.2rem; font-weight:700; line-height:1.3;}
 </style>
 """, unsafe_allow_html=True)
+
+
+def md_agente(texto: str) -> str:
+    """Convierte fórmulas LaTeX del modelo (\\[ \\] y \\( \\)) al formato de Streamlit ($$ y $)."""
+    texto = re.sub(r"\\\[(.+?)\\\]", lambda m: "$$" + m.group(1).strip() + "$$", texto or "", flags=re.S)
+    return re.sub(r"\\\((.+?)\\\)", lambda m: "$" + m.group(1).strip() + "$", texto, flags=re.S)
 
 
 # ----------------------------------------------------------------- datos
@@ -558,7 +565,7 @@ with tab_agente:
 
     for msg in st.session_state.mensajes:
         with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
+            st.markdown(md_agente(msg["content"]))
             if msg.get("trazas"):
                 with st.expander(f"🔧 Herramientas ejecutadas ({len(msg['trazas'])})"):
                     for t in msg["trazas"]:
@@ -587,7 +594,7 @@ with tab_agente:
                     estado.write(f"{'✅' if t['ok'] else '❌'} {t['herramienta']}")
                 estado.update(label=f"Listo · {len(r['trazas'])} herramienta(s) ejecutada(s)",
                               state="complete")
-            st.markdown(r["respuesta"])
+            st.markdown(md_agente(r["respuesta"]))
         enviados = sum(1 for t in r["trazas"] if t["herramienta"] == "enviar_telegram" and t["ok"])
         st.session_state.envios_telegram += enviados
         st.session_state.mensajes.append(

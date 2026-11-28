@@ -106,3 +106,17 @@ def test_regresion_acepta_valores_del_usuario():
         NS(content="listo", tool_calls=None)])
     r = agente.consultar_agente("¿Qué torque se espera a 1500 rpm?", cliente=cliente)
     assert 30 < r["trazas"][0]["resultado"]["prediccion"]["prediccion"] < 50
+
+
+def test_herramientas_obligatorias_segun_la_pregunta():
+    """Caso real: el agente explicó la logística y el árbol con teoría, sin consultar los modelos."""
+    h = agente._herramientas_obligatorias(
+        "Explícame la regresión logística y el árbol de decisión, y dime qué torque se espera a 1500 rpm "
+        "según la regresión lineal simple")
+    assert any("regresion_logistica" in x for x in h) and any("arbol_decision" in x for x in h)
+    assert "regresion_lineal_simple" in h
+    assert "regresion_lineal_multiple" in agente._herramientas_obligatorias("luego una regresión múltiple")
+    cliente = ClienteFalso([NS(content="ok", tool_calls=None)])
+    agente.consultar_agente("Explícame el árbol de decisión", cliente=cliente)
+    sistema = [m["content"] for m in cliente.recibido[0]["messages"] if m["role"] == "system"]
+    assert any("arbol_decision" in t for t in sistema)

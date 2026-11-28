@@ -50,6 +50,12 @@ B) CLASIFICACIÓN = predecir si la máquina fallará (0/1): regresión logístic
    la logística, reglas del árbol, importancia del Random Forest) usa detalle_modelo_clasificacion.
    Métricas: recall, precisión, F1, especificidad, ROC AUC y PR AUC.
 No inventes métricas: todas salen de las herramientas.
+C) Si piden EXPLICAR un modelo (logística, árbol, Random Forest, regresión lineal), consulta siempre su
+   herramienta y explícalo con sus resultados reales: no uses ejemplos hipotéticos con números (por ejemplo,
+   no inventes una regla «torque > 50»; usa las reglas reales que devuelve la herramienta). Si la pregunta
+   pide varias cosas, consulta una herramienta por cada una.
+FORMATO: no uses LaTeX. Escribe las fórmulas en texto simple, por ejemplo: p = 1 / (1 + e^(−z)) o
+torque = 114.51 − 0.0484 × velocidad.
 
 MODOS DE FALLA: HDF (disipación de calor), PWF (potencia), OSF (sobreesfuerzo),
 TWF (desgaste de herramienta) y RNF (falla aleatoria, no predecible).
