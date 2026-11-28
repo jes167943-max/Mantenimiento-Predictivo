@@ -43,3 +43,11 @@ def test_reglas_reproducen_las_etiquetas_del_dataset():
             r.tipo, r.temp_aire_c, r.temp_proceso_c, r.velocidad_rpm, r.torque_nm, r.desgaste_min)
             if m["modo"] == modo), axis=1)
         assert (activos == (datos[modo.lower()] == 1)).all(), modo
+
+
+def test_modelos_de_clasificacion_en_la_prediccion():
+    r = predecir_falla("L", 30, 37, 1300, 50, 100)
+    assert set(r["probabilidad_por_modelo_pct"]) == {
+        "Regresión logística", "Árbol de decisión", "Random Forest"}
+    assert r["probabilidad_por_modelo_pct"]["Random Forest"] == r["probabilidad_falla_pct"]
+    assert all(0 <= v <= 100 for v in r["probabilidad_por_modelo_pct"].values())

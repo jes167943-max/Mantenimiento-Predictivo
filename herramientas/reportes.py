@@ -83,6 +83,52 @@ def generar_grafico(tipo_grafico: str = "pareto") -> dict:
     return {"ruta": ruta, "tipo_grafico": tipo_grafico}
 
 
+def grafico_regresion(y: str = "torque_nm", x=None) -> dict:
+    """Gráfico de la regresión lineal (20 % de prueba): recta de ajuste (simple) o real vs.
+    predicho (múltiple), más el gráfico de residuos. Devuelve la ruta del PNG."""
+    from sklearn.model_selection import train_test_split
+    from herramientas import regresion as rg
+    x = x or [rg.X_SIMPLE_POR_DEFECTO]
+    x = [x] if isinstance(x, str) else list(x)
+    modelo, r = rg.ajustar(y, x, c._datos())
+    if modelo is None:
+        return r
+    datos = c._datos()[[y] + x].astype(float).dropna()
+    _, te = train_test_split(datos, test_size=0.2, random_state=rg.SEMILLA)
+    pred = modelo.predict(te[x])
+    desc_y = r["descripcion_y"]
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4.5), dpi=120)
+    if len(x) == 1:
+        d, u = rg.VARIABLES_REGRESION[x[0]]
+        a1.scatter(te[x[0]], te[y], s=5, alpha=0.35, color=GRIS, label="Datos de prueba")
+        orden = te[x[0]].sort_values()
+        a1.plot(orden, modelo.predict(te.loc[orden.index, x]), color=ROJO, linewidth=2, label="Recta ajustada")
+        a1.set_xlabel(f"{d} ({u})")
+        a1.set_title(f"Regresión lineal simple · R² = {r['metricas_prueba']['r2']:.3f}")
+    else:
+        a1.scatter(pred, te[y], s=5, alpha=0.35, color=GRIS)
+        lim = [min(pred.min(), te[y].min()), max(pred.max(), te[y].max())]
+        a1.plot(lim, lim, color=ROJO, linewidth=2, label="Predicción perfecta")
+        a1.set_xlabel(f"Predicho: {desc_y}")
+        a1.set_title(f"Regresión lineal múltiple · R² = {r['metricas_prueba']['r2']:.3f}")
+    a1.set_ylabel(f"Real: {desc_y}")
+    a1.legend(loc="best", fontsize=8)
+    a2.scatter(pred, te[y] - pred, s=5, alpha=0.35, color=AZUL)
+    a2.axhline(0, color="black", linewidth=1)
+    a2.set_xlabel(f"Predicho: {desc_y}")
+    a2.set_ylabel("Residuo (real − predicho)")
+    a2.set_title("Diagnóstico de residuos")
+    for a in (a1, a2):
+        a.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    ruta = os.path.join(config.CARPETA_GRAFICOS, f"regresion_{y}_{_marca()}.png")
+    fig.savefig(ruta)
+    plt.close(fig)
+    _ultimo["grafico"] = ruta
+    return {"ruta": ruta, "tipo": r["tipo"], "ecuacion": r["ecuacion"],
+            "r2": r["metricas_prueba"]["r2"], "residuos": r["residuos"]["interpretacion"]}
+
+
 def _tabla(filas, anchos=None):
     t = Table(filas, colWidths=anchos)
     t.setStyle(TableStyle([
@@ -115,8 +161,19 @@ def hallazgos_principales() -> list:
     if os.path.exists(ruta_metricas):
         with open(ruta_metricas, encoding="utf-8") as f:
             m = json.load(f)
-        frases.append(f"El modelo predictivo detectó {m['matriz_confusion']['verdaderos_positivos']} "
+        frases.append(f"El modelo principal (Random Forest) detectó {m['matriz_confusion']['verdaderos_positivos']} "
                       f"de {m['fallas_en_prueba']} fallas del conjunto de prueba (recall {m['recall']}).")
+        comp = {n: r for n, r in (m.get("comparacion_modelos") or {}).items() if not n.startswith("Referencia")}
+        if comp:
+            orden = sorted(comp.items(), key=lambda x: -x[1]["f1"])
+            frases.append(f"Para clasificar la falla se compararon {len(comp)} modelos: el mayor F1 lo obtuvo "
+                          f"{orden[0][0].lower()} ({orden[0][1]['f1']}) y el menor, {orden[-1][0].lower()} "
+                          f"({orden[-1][1]['f1']}).")
+        rl = m.get("regresion_lineal")
+        if rl:
+            s_, mu = rl["comparacion"][1], rl["comparacion"][2]
+            frases.append(f"La regresión lineal simple de {rl['descripcion_y'].split(' (')[0].lower()} según la velocidad "
+                          f"obtuvo R² = {s_['r2']} (RMSE {s_['rmse']}); la múltiple, R² = {mu['r2']}.")
     return frases
 
 
@@ -154,19 +211,37 @@ def generar_pdf(pregunta: str) -> dict:
     if os.path.exists(ruta_metricas):
         with open(ruta_metricas, encoding="utf-8") as f:
             m = json.load(f)
-        e.append(Paragraph("4. Desempeño del modelo predictivo (20 % de prueba)", estilos["Heading2"]))
-        e.append(_tabla([["Recall", "Precisión", "F1", "ROC AUC", "Fallas detectadas"],
-                         [m["recall"], m["precision"], m["f1"], m["roc_auc"],
-                          f"{m['matriz_confusion']['verdaderos_positivos']} de {m['fallas_en_prueba']}"]]))
+        e.append(Paragraph("4. Modelos predictivos (20 % de prueba)", estilos["Heading2"]))
+        e.append(Paragraph("4.1 Clasificación: ¿fallará la máquina? (umbral 0,5)", estilos["Heading3"]))
+        comp = m.get("comparacion_modelos") or {"Random Forest": m}
+        e.append(_tabla([["Modelo", "Recall", "Precisión", "F1", "ROC AUC", "PR AUC", "Detectadas"]] +
+                        [[n.replace("«", "").replace("»", ""), r["recall"], r["precision"], r["f1"],
+                          r["roc_auc"], r.get("pr_auc", "-"),
+                          f"{r['matriz_confusion']['verdaderos_positivos']} de {r['fallas_en_prueba']}"]
+                         for n, r in comp.items()]))
+        rl = m.get("regresion_lineal")
+        if rl:
+            e.append(Paragraph(f"4.2 Regresión lineal: predecir {rl['descripcion_y'].split(' (')[0].lower()}",
+                               estilos["Heading3"]))
+            celda = estilos["BodyText"].clone("celda", fontSize=8, leading=10)
+            e.append(_tabla([["Modelo", "Variables X", "MAE", "RMSE", "R2", "R2 ajustado"]] +
+                            [[f["modelo"], Paragraph(", ".join(f["variables_x"]) or "-", celda), f["mae"],
+                              f["rmse"], f["r2"], "-" if f["r2_ajustado"] is None else f["r2_ajustado"]]
+                             for f in rl["comparacion"]], anchos=[4.0 * cm, 5.0 * cm, 1.5 * cm, 1.5 * cm,
+                                                                  1.5 * cm, 2.3 * cm]))
+            e.append(Spacer(1, 4))
+            e.append(Paragraph(rl["conclusion"].replace("R²", "R<super>2</super>"), estilos["Normal"]))
 
     grafico = _ultimo["grafico"] if _ultimo["grafico"] and os.path.exists(_ultimo["grafico"]) \
         else generar_grafico("pareto")["ruta"]
+    from reportlab.lib.utils import ImageReader
+    ancho_px, alto_px = ImageReader(grafico).getSize()
     e.append(KeepTogether([Paragraph("5. Visualización", estilos["Heading2"]),
-                           Image(grafico, width=16 * cm, height=9 * cm)]))
+                           Image(grafico, width=16 * cm, height=16 * cm * alto_px / ancho_px)]))
 
     e.append(Paragraph("6. Hallazgos principales", estilos["Heading2"]))
     for frase in hallazgos_principales():
-        e.append(Paragraph(f"• {frase}", estilos["Normal"]))
+        e.append(Paragraph(f"• {frase}".replace("R²", "R<super>2</super>"), estilos["Normal"]))
         e.append(Spacer(1, 3))
 
     e.append(Spacer(1, 10))

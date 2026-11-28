@@ -19,6 +19,21 @@ RANGO_DATOS = {"temp_aire_c": (22.15, 31.35), "temp_proceso_c": (32.55, 40.65),
                "velocidad_rpm": (1168, 2886), "torque_nm": (3.8, 76.6), "desgaste_min": (0, 253)}
 
 
+RUTA_MODELOS = os.path.join(os.path.dirname(RUTA_MODELO), "modelos.pkl")
+
+
+@lru_cache(maxsize=1)
+def _cargar_modelos():
+    """Modelos de clasificación comparados: regresión logística, árbol de decisión y Random Forest."""
+    if not os.path.exists(RUTA_MODELOS):
+        return None
+    return joblib.load(RUTA_MODELOS)
+
+
+def _probabilidad(modelo, X):
+    return float(modelo.predict_proba(X)[0, 1])
+
+
 @lru_cache(maxsize=1)
 def _cargar_modelo():
     if not os.path.exists(RUTA_MODELO):
@@ -91,6 +106,12 @@ def predecir_falla(tipo, temp_aire_c, temp_proceso_c, velocidad_rpm, torque_nm, 
     X = pd.DataFrame([fila])[paquete["variables"]]
     prob = float(paquete["modelo"].predict_proba(X)[0, 1]) * 100
 
+    comparacion = {}
+    paquete_todos = _cargar_modelos()
+    if paquete_todos:
+        Xc = pd.DataFrame([fila])[paquete_todos["variables"]]
+        comparacion = {n: round(_probabilidad(m, Xc) * 100, 1) for n, m in paquete_todos["modelos"].items()}
+
     diagnostico = diagnosticar_modo(t, ta, tp, rpm, tq, dm)
     reglas_criticas = [m["modo"] for m in diagnostico if m["activo"] and m["modo"] != "TWF"]
 
@@ -109,6 +130,8 @@ def predecir_falla(tipo, temp_aire_c, temp_proceso_c, velocidad_rpm, torque_nm, 
         "entradas": {"tipo": t, **{k: float(v) for k, v in valores.items()}},
         "variables_derivadas": d,
         "probabilidad_falla_pct": round(prob, 1),
+        "modelo_principal": "Random Forest",
+        "probabilidad_por_modelo_pct": comparacion,
         "nivel_riesgo": nivel,
         "criterio_nivel": "ALTO si se activa una regla HDF/PWF/OSF o la probabilidad > 70 %; "
                           "MEDIO si la probabilidad está entre 30 y 70 % o el desgaste ≥ 200 min; "

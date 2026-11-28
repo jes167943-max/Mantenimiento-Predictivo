@@ -3,6 +3,9 @@
 Regla: si un parámetro es inválido se devuelve {"error": ...}; nunca se reemplaza
 en silencio por un valor por defecto.
 """
+import json
+import os
+
 import pandas as pd
 
 TIPOS_VALIDOS = ("L", "M", "H")
@@ -137,3 +140,84 @@ def estadisticas_variable(variable: str, falla: str = "todos") -> dict:
             "p25": round(float(s.quantile(0.25)), 2), "mediana": round(float(s.median()), 2),
             "media": round(float(s.mean()), 2), "p75": round(float(s.quantile(0.75)), 2),
             "maximo": round(float(s.max()), 2), "desv_estandar": round(float(s.std()), 2)}
+
+
+def _metricas_modelos():
+    ruta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modelos", "metricas.json")
+    if not os.path.exists(ruta):
+        return None, {"error": "No existe modelos/metricas.json. Ejecute: python entrenar_modelo.py"}
+    with open(ruta, encoding="utf-8") as f:
+        m = json.load(f)
+    if "comparacion_modelos" not in m:
+        return None, {"error": "Las métricas no incluyen la comparación. Vuelva a ejecutar: python entrenar_modelo.py"}
+    return m, None
+
+
+def comparar_modelos() -> dict:
+    """CLASIFICACIÓN de la falla (0/1) en el mismo 20 % de prueba (umbral 0,5): referencia base,
+    regresión logística, árbol de decisión y Random Forest."""
+    m, error = _metricas_modelos()
+    if error:
+        return error
+    filas = []
+    for nombre, r in m["comparacion_modelos"].items():
+        mc = r["matriz_confusion"]
+        filas.append({"modelo": nombre, "recall": r["recall"], "precision": r["precision"], "f1": r["f1"],
+                      "especificidad": r.get("especificidad"), "roc_auc": r["roc_auc"], "pr_auc": r.get("pr_auc"),
+                      "fallas_detectadas": mc["verdaderos_positivos"], "fallas_en_prueba": r["fallas_en_prueba"],
+                      "falsas_alarmas": mc["falsos_positivos"], "umbral_ajustado": r["umbral_ajustado"],
+                      "f1_umbral_ajustado": r["f1_umbral_ajustado"]})
+    mejor = max(filas, key=lambda x: x["f1"])
+    return {"modelos": filas, "mejor_f1": mejor["modelo"], "arbol": m.get("arbol", {}).get("parametros"),
+            "nota": "Mismo 20 % de prueba (2 000 registros) y umbral 0,5 para todos. La referencia siempre predice "
+                    "«sin falla»: tiene 96,6 % de exactitud pero recall 0, por eso se usan recall, F1 y PR AUC. "
+                    "El umbral ajustado se eligió con validación cruzada en entrenamiento, no con la prueba. "
+                    "La regresión lineal no aparece aquí porque predice valores numéricos (use las herramientas "
+                    "de regresión lineal)."}
+
+
+MODELOS_CLASIFICACION = {"regresion_logistica": "Regresión logística", "arbol_decision": "Árbol de decisión",
+                         "random_forest": "Random Forest"}
+
+
+def detalle_modelo_clasificacion(modelo: str = "regresion_logistica") -> dict:
+    """Detalle de un modelo de clasificación: métricas, matriz de confusión e interpretación
+    (coeficientes y odds ratio de la logística, reglas del árbol o importancia del Random Forest)."""
+    if modelo not in MODELOS_CLASIFICACION:
+        return {"error": f"Modelo '{modelo}' no válido. Opciones: {', '.join(MODELOS_CLASIFICACION)}."}
+    m, error = _metricas_modelos()
+    if error:
+        return error
+    nombre = MODELOS_CLASIFICACION[modelo]
+    r = m["comparacion_modelos"].get(nombre)
+    if r is None:
+        return {"error": f"No hay métricas de {nombre}. Vuelva a ejecutar: python entrenar_modelo.py"}
+    salida = {"modelo": nombre, "tarea": "Clasificación: ¿fallará la máquina? (0 = sin falla, 1 = falla)",
+              "metricas_prueba_umbral_0_5": {k: r.get(k) for k in ("recall", "precision", "f1", "especificidad",
+                                                                   "exactitud", "roc_auc", "pr_auc")},
+              "matriz_confusion": r["matriz_confusion"], "fallas_en_prueba": r["fallas_en_prueba"],
+              "umbral_ajustado_validacion_cruzada": r["umbral_ajustado"],
+              "f1_con_umbral_ajustado": r["f1_umbral_ajustado"]}
+    if modelo == "regresion_logistica":
+        salida["formula"] = "p(falla) = 1 / (1 + e^(−z)), con z = β0 + β1·X1 + … + βp·Xp"
+        salida["coeficientes_estandarizados"] = m.get("coeficientes_logistica", {})
+        salida["como_leer"] = ("Variables estandarizadas: el coeficiente indica el efecto de subir una desviación "
+                               "estándar. Odds ratio = e^coef: > 1 aumenta las probabilidades de falla, < 1 las reduce. "
+                               "Es asociación, no causalidad. Torque, velocidad y potencia están "
+                               "relacionadas entre sí (multicolinealidad), así que los coeficientes individuales se leen "
+                               "con cautela.")
+    elif modelo == "arbol_decision":
+        salida["arbol"] = m.get("arbol", {})
+        salida["como_leer"] = ("Cada nodo hace una pregunta sobre una variable; la rama izquierda es «sí se cumple». "
+                               "Los hiperparámetros se eligieron con validación cruzada (GridSearchCV) para evitar "
+                               "el sobreajuste.")
+    else:
+        salida["importancia_por_permutacion_prueba"] = m.get("importancia_permutacion", {})
+        salida["importancia_por_impureza"] = m.get("importancia_variables", {})
+        salida["estimacion_oob"] = m.get("oob")
+        salida["parametros"] = m.get("modelo")
+        salida["como_leer"] = ("Bosque de 200 árboles entrenados con muestras bootstrap; la probabilidad es el promedio "
+                               "de los árboles. La importancia por permutación (recomendada) mide cuánto empeora el PR AUC "
+                               "en prueba al desordenar cada variable; la OOB evalúa cada árbol con los registros que no "
+                               "usó. Ninguna implica causalidad.")
+    return salida

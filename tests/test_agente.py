@@ -86,3 +86,23 @@ def test_pdf_ignora_texto_inventado_por_el_modelo():
     assert "ruta" in r
     esquema = next(h for h in agente.HERRAMIENTAS if h["function"]["name"] == "generar_pdf")
     assert list(esquema["function"]["parameters"]["properties"]) == ["pregunta"]
+
+
+def test_regresion_ignora_valores_inventados():
+    """Caso real: el modelo inventó valores (5000 rpm, 200 °C) que el usuario no escribió."""
+    inventado = {"y": "torque_nm", "x": ["velocidad_rpm", "temp_aire_c", "temp_proceso_c", "desgaste_min"],
+                 "valores": {"velocidad_rpm": 5000, "temp_aire_c": 25, "temp_proceso_c": 200, "desgaste_min": 10}}
+    cliente = ClienteFalso([NS(content=None, tool_calls=[_llamada("regresion_lineal_multiple", inventado)]),
+                            NS(content="listo", tool_calls=None)])
+    r = agente.consultar_agente("Haz una regresión lineal múltiple del torque", cliente=cliente)
+    res = r["trazas"][0]["resultado"]
+    assert "prediccion" not in res and "aviso_valores" in res
+    assert res["metricas_prueba"]["r2"] > 0.7
+
+
+def test_regresion_acepta_valores_del_usuario():
+    cliente = ClienteFalso([NS(content=None, tool_calls=[_llamada(
+        "regresion_lineal_simple", {"y": "torque_nm", "x": "velocidad_rpm", "valor_x": 1500})]),
+        NS(content="listo", tool_calls=None)])
+    r = agente.consultar_agente("¿Qué torque se espera a 1500 rpm?", cliente=cliente)
+    assert 30 < r["trazas"][0]["resultado"]["prediccion"]["prediccion"] < 50

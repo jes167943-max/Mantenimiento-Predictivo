@@ -17,6 +17,7 @@ import config  # noqa: E402  (lee .env o st.secrets)
 from agente import consultar_agente  # noqa: E402
 from herramientas import consultas as c  # noqa: E402
 from herramientas.prediccion import predecir_falla  # noqa: E402
+from herramientas import regresion as rg  # noqa: E402
 from herramientas.reportes import enviar_telegram  # noqa: E402
 from servicios.supabase_client import leer_tabla  # noqa: E402
 
@@ -84,7 +85,10 @@ with st.sidebar:
     st.divider()
     st.subheader("Modelo predictivo")
     if metricas:
-        st.write(f"Random Forest · F1 = **{metricas['f1']:.3f}**")
+        st.write(f"Principal: Random Forest · F1 = **{metricas['f1']:.3f}**")
+        if "comparacion_modelos" in metricas:
+            st.caption("Clasificación comparada con regresión logística y árbol de decisión "
+                       "(pestaña Datos y modelo). Regresión lineal en su propia pestaña.")
         st.write(f"Detecta **{metricas['matriz_confusion']['verdaderos_positivos']}** de "
                  f"**{metricas['fallas_en_prueba']}** fallas de prueba")
     else:
@@ -92,8 +96,9 @@ with st.sidebar:
     st.divider()
     contador_telegram = st.empty()  # se completa al final, después de cualquier envío
 
-tab_panel, tab_fallas, tab_sim, tab_datos, tab_agente = st.tabs(
-    ["📊 Panel ejecutivo", "🔍 Análisis de fallas", "🎛️ Simulador", "🗂️ Datos y modelo", "🤖 Agente IA"])
+tab_panel, tab_fallas, tab_sim, tab_reg, tab_datos, tab_agente = st.tabs(
+    ["📊 Panel ejecutivo", "🔍 Análisis de fallas", "🎛️ Simulador", "📈 Regresión lineal",
+     "🗂️ Datos y modelo", "🤖 Agente IA"])
 
 # ----------------------------------------------------------------- 1. Panel ejecutivo
 with tab_panel:
@@ -111,7 +116,7 @@ with tab_panel:
         tipos = pd.DataFrame(c.comparar_tipos())
         tipos["etiqueta"] = tipos["tipo"] + " – " + tipos["calidad"]
         barras = alt.Chart(tipos).mark_bar(color=AZUL).encode(
-            x=alt.X("etiqueta:N", title=None, sort=None),
+            x=alt.X("etiqueta:N", title=None, sort=None, axis=alt.Axis(labelAngle=0, labelFontSize=12)),
             y=alt.Y("tasa_falla_pct:Q", title="Tasa de falla (%)"),
             tooltip=["calidad", "registros", "fallas", "tasa_falla_pct"])
         texto = barras.mark_text(dy=-8).encode(text=alt.Text("tasa_falla_pct:Q", format=".2f"))
@@ -202,6 +207,11 @@ with tab_sim:
             m[1].metric("Potencia", f"{d['potencia_w']:,.0f} W")
             m[2].metric("Sobreesfuerzo", f"{d['sobreesfuerzo']:,.0f}",
                         help=f"Límite para tipo {tipo_sim}: {d['limite_sobreesfuerzo']:,}")
+            if r.get("probabilidad_por_modelo_pct"):
+                st.markdown("**Probabilidad de falla según cada modelo**")
+                cols = st.columns(len(r["probabilidad_por_modelo_pct"]))
+                for col, (nombre, valor) in zip(cols, r["probabilidad_por_modelo_pct"].items()):
+                    col.metric(nombre, f"{valor:.1f} %")
             st.markdown("**Diagnóstico por modo de falla**")
             for modo in r["diagnostico"]:
                 icono = "🔴" if modo["activo"] else "🟢"
@@ -227,6 +237,100 @@ with tab_sim:
                         st.error(envio.get("error", "No se pudo enviar."))
 
 # ----------------------------------------------------------------- 4. Datos y modelo
+@st.cache_data(show_spinner="Entrenando modelos de regresión…")
+def comparar_regresiones_cache(y, x_simple, x_mult):
+    return rg.comparar_regresiones(y, x_simple, list(x_mult), df=cargar_datos())
+
+
+with tab_reg:
+    st.subheader("Regresión lineal: predecir un valor numérico")
+    st.caption("La regresión lineal estima un número (por ejemplo, el torque) a partir de otras variables. "
+               "Se entrena con el 80 % de los datos y se valida con el 20 % restante usando MAE, RMSE y R².")
+    nombres_reg = {k: f"{d} ({u})" for k, (d, u) in rg.VARIABLES_REGRESION.items()}
+    c1, c2, c3 = st.columns([1, 1, 1.4])
+    y_reg = c1.selectbox("Variable a predecir (y)", list(nombres_reg), format_func=nombres_reg.get,
+                         index=list(nombres_reg).index(rg.Y_POR_DEFECTO))
+    opciones_x = [v for v in nombres_reg if v != y_reg]
+    x_simple = c2.selectbox("X de la regresión simple", opciones_x, format_func=nombres_reg.get,
+                            index=opciones_x.index(rg.X_SIMPLE_POR_DEFECTO)
+                            if rg.X_SIMPLE_POR_DEFECTO in opciones_x else 0)
+    defecto_mult = [v for v in rg.X_MULTIPLE_POR_DEFECTO if v in opciones_x and v != x_simple]
+    extra = c3.multiselect("Variables que se agregan en la múltiple", [v for v in opciones_x if v != x_simple],
+                           default=defecto_mult, format_func=nombres_reg.get)
+    x_mult = [x_simple] + extra
+    if not extra:
+        st.warning("Agregue al menos una variable para la regresión múltiple.")
+    else:
+        comp_reg = comparar_regresiones_cache(y_reg, x_simple, tuple(x_mult))
+        _, simple = rg.ajustar(y_reg, [x_simple], df)
+        _, multiple = rg.ajustar(y_reg, x_mult, df)
+        def _num(v):
+            return "—" if v is None else f"{0.0 if abs(v) < 0.0005 else v:.3f}"
+        tabla = pd.DataFrame([{"Modelo": f["modelo"], "N.º de X": len(f["variables_x"]),
+                               "MAE": _num(f["mae"]), "RMSE": _num(f["rmse"]), "R²": _num(f["r2"]),
+                               "R² ajustado": _num(f["r2_ajustado"])}
+                              for f in comp_reg["comparacion"]])
+        st.dataframe(tabla, hide_index=True, width="stretch")
+        st.caption(f"Simple: {nombres_reg[x_simple]}. Múltiple, árbol de regresión y Random Forest regresor: "
+                   f"{', '.join(nombres_reg[v] for v in x_mult)}. MAE y RMSE en {nombres_reg[y_reg]}. "
+                   "El árbol y el Random Forest también hacen regresión: sirven de comparación no lineal.")
+        st.info(comp_reg["conclusion"])
+        for aviso in simple["advertencias"] + multiple["advertencias"]:
+            st.warning(aviso)
+
+        izq, der = st.columns(2)
+        with izq:
+            st.markdown(f"**Regresión lineal simple** · `{simple['ecuacion']}`")
+            st.caption(simple["coeficientes"][0]["interpretacion"] + " " + simple["interpretacion_r2"])
+            muestra = df[[x_simple, y_reg]].astype(float).dropna().sample(1500, random_state=1)
+            puntos = alt.Chart(muestra).mark_circle(size=12, opacity=0.35, color=GRIS).encode(
+                x=alt.X(f"{x_simple}:Q", title=nombres_reg[x_simple], scale=alt.Scale(zero=False)),
+                y=alt.Y(f"{y_reg}:Q", title=nombres_reg[y_reg], scale=alt.Scale(zero=False)))
+            recta = alt.Chart(muestra).transform_regression(x_simple, y_reg).mark_line(
+                color=ROJO, size=3).encode(x=f"{x_simple}:Q", y=f"{y_reg}:Q")
+            st.altair_chart((puntos + recta).properties(height=320), width="stretch")
+        with der:
+            st.markdown("**Diagnóstico de residuos (regresión simple, datos de prueba)**")
+            from sklearn.model_selection import train_test_split
+            datos_r = df[[x_simple, y_reg]].astype(float).dropna()
+            _, te = train_test_split(datos_r, test_size=0.2, random_state=rg.SEMILLA)
+            mod_s, _ = rg.ajustar(y_reg, [x_simple], df)
+            res = pd.DataFrame({"Predicho": mod_s.predict(te[[x_simple]])})
+            res["Residuo"] = te[y_reg].to_numpy() - res["Predicho"]
+            st.altair_chart((alt.Chart(res).mark_circle(size=12, opacity=0.35, color=AZUL).encode(
+                x=alt.X("Predicho:Q", title=f"Predicho: {nombres_reg[y_reg]}", scale=alt.Scale(zero=False)),
+                y=alt.Y("Residuo:Q", title="Residuo (real − predicho)"))
+                + alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="black").encode(y="y:Q"))
+                .properties(height=320), width="stretch")
+            st.caption(simple["residuos"]["interpretacion"] + " Ideal: nube centrada en cero y sin forma.")
+
+        st.markdown(f"**Regresión lineal múltiple** · `{multiple['ecuacion']}`")
+        u_y = rg.VARIABLES_REGRESION[y_reg][1]
+        coef_m = pd.DataFrame([{"Variable": nombres_reg[c["variable"]], "Coeficiente": c["coeficiente"],
+                                "Efecto promedio": f"{c['coeficiente']:+.4g} {u_y} por cada 1 "
+                                                   f"{rg.VARIABLES_REGRESION[c['variable']][1]} más",
+                                "VIF": multiple["vif"].get(c["variable"])}
+                               for c in multiple["coeficientes"]])
+        st.dataframe(coef_m, hide_index=True, width="stretch",
+                     column_config={"Coeficiente": st.column_config.NumberColumn(format="%.5f"),
+                                    "VIF": st.column_config.NumberColumn(format="%.2f")})
+        st.caption("Cada efecto supone que las demás variables se mantienen constantes. VIF (factor de inflación "
+                   "de la varianza): mayor que 5 indica multicolinealidad entre las X. Los coeficientes son "
+                   "asociación, no causalidad.")
+
+        with st.expander("🔢 Predecir con la regresión múltiple"):
+            cols = st.columns(len(x_mult))
+            valores = {}
+            for col, v in zip(cols, x_mult):
+                serie = df[v].astype(float)
+                valores[v] = col.number_input(nombres_reg[v], value=float(round(serie.median(), 2)),
+                                              key=f"reg_{v}")
+            mod_m, res_m = rg.ajustar(y_reg, x_mult, df)
+            pred = rg._predecir(mod_m, res_m, valores)
+            st.metric(f"{nombres_reg[y_reg]} estimado", f"{pred['prediccion']:,.2f} {pred['unidad']}")
+            if pred.get("advertencia"):
+                st.warning(pred["advertencia"])
+
 with tab_datos:
     st.subheader("Explorador de datos")
     f1, f2, f3 = st.columns(3)
@@ -252,8 +356,125 @@ with tab_datos:
     st.caption(f"Calidad de datos: {n_inc} registros tienen etiquetas incoherentes en el dataset "
                "original (columna 'inconsistencia'); se conservaron sin modificar.")
 
+    NOMBRE_VAR = {"temp_aire_k": "Temperatura del aire (K)", "temp_proceso_k": "Temperatura del proceso (K)",
+                  "velocidad_rpm": "Velocidad (rpm)", "torque_nm": "Torque (Nm)", "desgaste_min": "Desgaste (min)",
+                  "delta_temp_k": "Diferencia de temperatura (K)", "potencia_w": "Potencia (W)",
+                  "sobreesfuerzo": "Sobreesfuerzo", "tipo_L": "Calidad L", "tipo_M": "Calidad M",
+                  "tipo_H": "Calidad H"}
+    FORMATO_3 = {c: st.column_config.NumberColumn(c, format="%.3f")
+                 for c in ("Recall", "Precisión", "F1", "ROC AUC", "PR AUC", "Especificidad",
+                           "Importancia")}
     st.divider()
-    st.subheader("Desempeño del modelo predictivo")
+    st.subheader("Clasificación: ¿fallará la máquina? Comparación de modelos")
+    if metricas and "comparacion_modelos" in metricas:
+        comp = pd.DataFrame([{"Modelo": n, "Recall": r["recall"], "Precisión": r["precision"], "F1": r["f1"],
+                              "Especificidad": r.get("especificidad"), "ROC AUC": r["roc_auc"],
+                              "PR AUC": r.get("pr_auc"),
+                              "Fallas detectadas": f"{r['matriz_confusion']['verdaderos_positivos']} de {r['fallas_en_prueba']}",
+                              "Falsas alarmas": r["matriz_confusion"]["falsos_positivos"]}
+                             for n, r in metricas["comparacion_modelos"].items()])
+        st.caption("Mismo 80 % de entrenamiento y mismo 20 % de prueba para todos, con umbral 0,5. La "
+                   "referencia siempre predice «sin falla»: es el punto de partida que todo modelo debe superar.")
+        st.dataframe(comp, hide_index=True, width="stretch", column_config=FORMATO_3)
+        izq, der = st.columns([1, 1])
+        with izq:
+            mejor = comp.loc[comp["F1"].idxmax(), "Modelo"]
+            st.altair_chart(alt.Chart(comp).mark_bar().encode(
+                y=alt.Y("Modelo:N", sort="-x", title=None, axis=alt.Axis(labelLimit=240)),
+                x=alt.X("F1:Q", scale=alt.Scale(domain=[0, 1]), title="F1 en prueba"),
+                color=alt.condition(f"datum.Modelo == '{mejor}'", alt.value(AZUL), alt.value(GRIS)),
+                tooltip=["Modelo", "F1", "Recall", "Precisión", "PR AUC"]).properties(height=200),
+                width="stretch")
+        with der:
+            st.info("La regresión logística traza una frontera lineal, pero las fallas siguen reglas de umbral y "
+                    "de ventana (por ejemplo, potencia fuera de 3 500 a 9 000 W). Por eso el árbol y el Random "
+                    "Forest las detectan mucho mejor. La regresión lineal no se usa aquí: predice valores "
+                    "numéricos (pestaña Regresión lineal).")
+        if os.path.exists(os.path.join("modelos", "arbol.png")):
+            with st.expander("🌳 Ver las primeras reglas del árbol de decisión"):
+                st.image(os.path.join("modelos", "arbol.png"))
+                if metricas.get("arbol"):
+                    a = metricas["arbol"]
+                    p_ = a["parametros"]
+                    st.caption(f"Hiperparámetros elegidos por validación cruzada (GridSearchCV, "
+                               f"{a.get('combinaciones_probadas', '—')} combinaciones): profundidad máxima "
+                               f"{p_['profundidad_maxima']}, mínimo por hoja {p_['minimo_por_hoja']}, mínimo para "
+                               f"dividir {p_.get('minimo_para_dividir', '—')}, poda ccp_alpha "
+                               f"{p_.get('poda_ccp_alpha', '—')} · {a['hojas']} hojas, profundidad {a['profundidad']}.")
+                st.caption("El árbol encontró por sí solo los límites físicos del conjunto de datos: sobreesfuerzo "
+                           "cercano a 11 000 (tipo L) y potencia cercana a 3 500 y 9 000 W.")
+        if metricas.get("coeficientes_logistica"):
+            with st.expander("📐 Ver los coeficientes de la regresión logística (variables estandarizadas)"):
+                coef = pd.DataFrame([{"Variable": NOMBRE_VAR.get(v, v), "Coeficiente": d["coeficiente"],
+                                      "Odds ratio": d["odds_ratio"]}
+                                     for v, d in metricas["coeficientes_logistica"].items()])
+                st.dataframe(coef, hide_index=True, width="stretch",
+                             column_config={"Coeficiente": st.column_config.NumberColumn(format="%.3f"),
+                                            "Odds ratio": st.column_config.NumberColumn(format="%.3f")},
+                             height=35 * (len(coef) + 1) + 3)
+                st.caption("p(falla) = 1 / (1 + e^(−z)). Coeficiente positivo: sube la probabilidad de falla; "
+                           "negativo: la baja. Odds ratio = e^coeficiente (por cada desviación estándar). Torque, "
+                           "velocidad y potencia están relacionadas entre sí, así que se leen con cautela.")
+        reales = {n: r for n, r in metricas["comparacion_modelos"].items() if r.get("curva_roc")}
+        if reales:
+            st.markdown("**Curvas ROC y Precisión–Recall (20 % de prueba)**")
+            roc = pd.DataFrame([{"Modelo": n, **p} for n, r in reales.items() for p in r["curva_roc"]])
+            # La referencia (probabilidad constante) no tiene curva PR: se dibuja su nivel, la prevalencia.
+            pr = pd.DataFrame([{"Modelo": n, **p} for n, r in reales.items() if not n.startswith("Referencia")
+                               for p in r["curva_pr"]])
+            prevalencia = next((r["pr_auc"] for n, r in reales.items() if n.startswith("Referencia")), None)
+            paleta = ["#94a3b8", ROJO, VERDE, AZUL][:len(reales)]
+            colores = alt.Scale(domain=list(reales), range=paleta)
+            st.markdown(" &nbsp;&nbsp; ".join(
+                f"<span style='color:{c_};font-size:1.2em'>■</span> {n}" for n, c_ in zip(reales, paleta)),
+                unsafe_allow_html=True)
+            izq, der = st.columns(2)
+            with izq:
+                diag = alt.Chart(pd.DataFrame({"fpr": [0, 1], "tpr": [0, 1]})).mark_line(
+                    strokeDash=[4, 4], color="#64748b").encode(x="fpr:Q", y="tpr:Q")
+                st.markdown("**Curva ROC**")
+                st.altair_chart((alt.Chart(roc).mark_line(strokeWidth=2.5).encode(
+                    x=alt.X("fpr:Q", title="Tasa de falsas alarmas (1 − especificidad)"),
+                    y=alt.Y("tpr:Q", title="Recall (fallas detectadas)", scale=alt.Scale(domain=[0, 1])),
+                    color=alt.Color("Modelo:N", scale=colores, legend=None))
+                    + diag).properties(height=340), width="stretch")
+            with der:
+                st.markdown("**Curva Precisión–Recall**")
+                curvas_pr = alt.Chart(pr).mark_line(strokeWidth=2.5).encode(
+                    x=alt.X("recall:Q", title="Recall"),
+                    y=alt.Y("precision:Q", title="Precisión", scale=alt.Scale(domain=[0, 1])),
+                    color=alt.Color("Modelo:N", scale=colores, legend=None))
+                if prevalencia is not None:
+                    curvas_pr = curvas_pr + alt.Chart(pd.DataFrame({"y": [prevalencia]})).mark_rule(
+                        strokeDash=[4, 4], color="#64748b", strokeWidth=2).encode(y="y:Q")
+                st.altair_chart(curvas_pr.properties(height=340), width="stretch")
+            st.caption("ROC AUC = 0,5 equivale al azar (línea punteada) y ≈ 1 es excelente. Con fallas escasas "
+                       "(3,39 %) la curva Precisión–Recall es más exigente: la referencia queda en la línea punteada "
+                       "horizontal (precisión 0,034 = proporción de fallas).")
+
+            con_umbral = [n for n, r in reales.items() if r.get("curva_umbral_validacion")]
+            elegido = st.selectbox("Umbral de decisión: ¿qué modelo ver?", con_umbral,
+                                   index=len(con_umbral) - 1)
+            r_sel = reales[elegido]
+            cu = pd.DataFrame(r_sel["curva_umbral_validacion"]).melt("umbral", var_name="Métrica",
+                                                                       value_name="Valor")
+            cu["Métrica"] = cu["Métrica"].map({"precision": "Precisión", "recall": "Recall", "f1": "F1"})
+            regla = alt.Chart(pd.DataFrame({"u": [0.5, r_sel["umbral_ajustado"]],
+                                            "t": ["0,5", "ajustado"]})).mark_rule(strokeDash=[4, 4]).encode(
+                x="u:Q", color=alt.value("#64748b"))
+            st.altair_chart((alt.Chart(cu).mark_line(point=True).encode(
+                x=alt.X("umbral:Q", title="Umbral de probabilidad"), y=alt.Y("Valor:Q", scale=alt.Scale(domain=[0, 1])),
+                color=alt.Color("Métrica:N", scale=alt.Scale(range=[AZUL, ROJO, VERDE]))) + regla)
+                .properties(height=300), width="stretch")
+            st.caption(f"Curva calculada en VALIDACIÓN (validación cruzada sobre el 80 % de entrenamiento), no en "
+                       f"prueba. Bajar el umbral sube el recall y las falsas alarmas; subirlo mejora la precisión. "
+                       f"Umbral que maximiza F1: {r_sel['umbral_ajustado']} → F1 en prueba "
+                       f"{r_sel['f1_umbral_ajustado']:.3f} (con 0,5: {r_sel['f1']:.3f}).")
+    else:
+        st.warning("Ejecute python entrenar_modelo.py para generar la comparación de modelos.")
+
+    st.divider()
+    st.subheader("Modelo principal: Random Forest")
     if metricas:
         m = st.columns(4)
         m[0].metric("Recall", f"{metricas['recall']:.3f}", help="Fallas detectadas / fallas reales")
@@ -272,12 +493,26 @@ with tab_datos:
             st.caption("No se usa la exactitud (accuracy): con 3,39 % de fallas, un modelo que "
                        "nunca predice falla tendría 96,6 % de exactitud y no serviría.")
         with der:
-            imp = pd.DataFrame(list(metricas["importancia_variables"].items()),
+            tipo_imp = st.radio("Importancia de las variables",
+                                ["Por permutación (prueba)", "Por impureza (entrenamiento)"], horizontal=True)
+            clave = "importancia_permutacion" if tipo_imp.startswith("Por perm") else "importancia_variables"
+            imp = pd.DataFrame(list(metricas.get(clave, metricas["importancia_variables"]).items()),
                                columns=["variable", "importancia"])
-            st.markdown("**Importancia de las variables**")
+            imp["variable"] = imp["variable"].map(lambda v: NOMBRE_VAR.get(v, v))
             st.altair_chart(alt.Chart(imp).mark_bar(color=AZUL).encode(
-                y=alt.Y("variable:N", sort="-x", title=None), x=alt.X("importancia:Q", title="Importancia"),
-            ).properties(height=300), width="stretch")
+                y=alt.Y("variable:N", sort="-x", title=None,
+                        axis=alt.Axis(labelLimit=220, labelOverlap=False, labelFontSize=11)),
+                x=alt.X("importancia:Q", title="Importancia"),
+            ).properties(height=360), width="stretch")
+            st.caption("Permutación: cuánto baja el PR AUC en datos de prueba si se desordena esa variable "
+                       "(recomendado en el curso). Impureza: cuánto la usa el bosque al entrenar. "
+                       "Ninguna de las dos prueba causalidad.")
+        if metricas.get("oob", {}).get("uso"):
+            o = metricas["oob"]
+            cuantas = ("ninguna de las" if o["fallas_con_estimacion_oob"] == 0
+                       else f"solo {o['fallas_con_estimacion_oob']} de las")
+            st.caption(f"Estimación OOB (fuera de bolsa): {cuantas} {o['fallas_entrenamiento']} fallas de "
+                       f"entrenamiento queda fuera de alguna muestra bootstrap. {o['uso']}")
         st.caption(f"{metricas['modelo']} · entrenado el {metricas['fecha_entrenamiento']} · "
                    f"F1 en validación cruzada: {metricas['f1_validacion_cruzada_media']:.3f} "
                    f"± {metricas['f1_validacion_cruzada_desv']:.3f}")
@@ -293,6 +528,10 @@ with tab_agente:
         "📉 Pareto de fallas": "Muéstrame el Pareto de los modos de falla y explica qué modos priorizar.",
         "🎯 Predecir un caso": "Una máquina tipo L opera con aire a 30 °C, proceso a 37 °C, 1300 rpm, "
                               "torque de 50 Nm y desgaste de 100 min. ¿Fallará?",
+        "📈 Regresión lineal": "Haz una regresión lineal simple del torque según la velocidad y luego una "
+                              "múltiple agregando temperaturas y desgaste. ¿Cuál es mejor?",
+        "🧪 Comparar modelos": "Compara la regresión logística, el árbol de decisión y el Random Forest. "
+                              "¿Cuál predice mejor las fallas?",
         "📄 PDF a Telegram": "Genera el gráfico de Pareto, luego el reporte PDF y envíalo a mi Telegram.",
     }
     pregunta = None

@@ -54,3 +54,32 @@ def test_estadisticas_variable():
     assert e["n"] == 339
     assert e["media"] == round(CSV[CSV.falla_maquina == 1].desgaste_min.mean(), 2)
     assert "error" in c.estadisticas_variable("no_existe")
+
+
+def test_comparar_modelos():
+    r = c.comparar_modelos()
+    assert [x["modelo"] for x in r["modelos"]] == [
+        "Referencia (siempre «sin falla»)", "Regresión logística", "Árbol de decisión", "Random Forest"]
+    ref = r["modelos"][0]
+    assert ref["recall"] == 0 and ref["roc_auc"] == 0.5  # la referencia no detecta ninguna falla
+    rf = next(x for x in r["modelos"] if x["modelo"] == "Random Forest")
+    assert rf["fallas_detectadas"] == 57 and rf["fallas_en_prueba"] == 68
+    assert r["mejor_f1"] == "Árbol de decisión"
+
+
+def test_detalle_modelo_clasificacion():
+    log = c.detalle_modelo_clasificacion("regresion_logistica")
+    assert "torque_nm" in log["coeficientes_estandarizados"]
+    assert log["metricas_prueba_umbral_0_5"]["pr_auc"] is not None
+    arbol = c.detalle_modelo_clasificacion("arbol_decision")
+    assert "sobreesfuerzo" in arbol["arbol"]["reglas_principales"]
+    assert "error" in c.detalle_modelo_clasificacion("regresion_lineal")
+
+
+def test_random_forest_permutacion_y_oob():
+    rf = c.detalle_modelo_clasificacion("random_forest")
+    assert "velocidad_rpm" in rf["importancia_por_permutacion_prueba"]
+    oob = rf["estimacion_oob"]
+    assert oob["fallas_con_estimacion_oob"] <= oob["fallas_entrenamiento"] == 271
+    arbol = c.detalle_modelo_clasificacion("arbol_decision")["arbol"]["parametros"]
+    assert "poda_ccp_alpha" in arbol and "minimo_para_dividir" in arbol

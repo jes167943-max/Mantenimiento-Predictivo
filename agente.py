@@ -3,9 +3,10 @@
 El modelo SOLO decide qué herramienta usar y redacta; Python consulta y calcula.
 Bucle limitado a MAX_VUELTAS y con traza real de cada herramienta ejecutada."""
 import json
+import re
 
 import config
-from herramientas import consultas, prediccion, reportes
+from herramientas import consultas, prediccion, regresion, reportes
 from prompts.sistema import SYSTEM_PROMPT
 
 MAX_VUELTAS = 6
@@ -19,6 +20,7 @@ def _fn(nombre, descripcion, propiedades=None, requeridos=None):
 
 
 _TIPO = {"type": "string", "description": "L, M, H o 'todos'"}
+_VAR_REG = {"type": "string", "enum": list(regresion.VARIABLES_REGRESION)}
 HERRAMIENTAS = [
     _fn("kpis_generales", "Registros, fallas, tasa de falla (%) y promedios de operación. "
         "Opcionalmente filtrado por tipo de producto.", {"tipo": _TIPO}),
@@ -30,8 +32,32 @@ HERRAMIENTAS = [
         {"variable": {"type": "string", "enum": list(consultas.VARIABLES)},
          "falla": {"type": "string", "description": "'todos', '0' (sin falla) o '1' (con falla)"}},
         ["variable"]),
-    _fn("predecir_falla", "Probabilidad de falla, nivel de riesgo, modos de falla activados y "
-        "acciones recomendadas para unas condiciones de operación.",
+    _fn("comparar_modelos", "CLASIFICACIÓN de la falla (0/1): compara la referencia base, la regresión "
+        "logística, el árbol de decisión y el Random Forest (recall, precisión, F1, especificidad, ROC AUC, "
+        "PR AUC, fallas detectadas y falsas alarmas) en el mismo conjunto de prueba."),
+    _fn("detalle_modelo_clasificacion", "Detalle de UN modelo de clasificación: métricas, matriz de confusión, "
+        "umbral ajustado y su interpretación (coeficientes y odds ratio de la regresión logística, reglas e "
+        "hiperparámetros del árbol de decisión, o importancia de variables del Random Forest).",
+        {"modelo": {"type": "string", "enum": list(consultas.MODELOS_CLASIFICACION)}}, ["modelo"]),
+    _fn("regresion_lineal_simple", "REGRESIÓN LINEAL SIMPLE (una X) para predecir una variable NUMÉRICA: "
+        "ecuación y = β0 + β1·X, interpretación de la pendiente, MAE, MSE, RMSE, R², diagnóstico de residuos "
+        "y comparación con el modelo base (promedio). Si se da valor_x, predice y para ese valor.",
+        {"y": _VAR_REG, "x": _VAR_REG,
+         "valor_x": {"type": "number", "description": "SOLO si el usuario escribió un valor de X para "
+                                                     "predecir; nunca lo inventes"}}, ["y", "x"]),
+    _fn("regresion_lineal_multiple", "REGRESIÓN LINEAL MÚLTIPLE (varias X) para predecir una variable NUMÉRICA: "
+        "ecuación, coeficientes (efecto manteniendo las demás constantes), MAE, RMSE, R², R² ajustado, VIF "
+        "(multicolinealidad), residuos y comparación base vs. simple vs. múltiple. Si se dan valores, predice y.",
+        {"y": _VAR_REG,
+         "x": {"type": "array", "items": _VAR_REG, "description": "Dos o más variables X"},
+         "valores": {"type": "object", "description": "SOLO si el usuario escribió los valores: "
+                                                     "{variable_x: valor}; nunca los inventes"}},
+        ["y", "x"]),
+    _fn("grafico_regresion", "Crea el gráfico PNG de una regresión lineal (recta o real vs. predicho, y "
+        "residuos) y devuelve su ruta; queda como último gráfico para el PDF o Telegram.",
+        {"y": _VAR_REG, "x": {"type": "array", "items": _VAR_REG}}, ["y", "x"]),
+    _fn("predecir_falla", "Probabilidad de falla (Random Forest, regresión logística y árbol de decisión), nivel de riesgo, "
+        "modos de falla activados y acciones recomendadas para unas condiciones de operación.",
         {"tipo": {"type": "string", "enum": ["L", "M", "H"]},
          "temp_aire_c": {"type": "number", "description": "Temperatura del aire en °C"},
          "temp_proceso_c": {"type": "number", "description": "Temperatura del proceso en °C"},
@@ -54,6 +80,11 @@ FUNCIONES = {
     "comparar_tipos": consultas.comparar_tipos,
     "comparar_falla_vs_normal": consultas.comparar_falla_vs_normal,
     "estadisticas_variable": consultas.estadisticas_variable,
+    "comparar_modelos": consultas.comparar_modelos,
+    "detalle_modelo_clasificacion": consultas.detalle_modelo_clasificacion,
+    "regresion_lineal_simple": regresion.regresion_lineal_simple,
+    "regresion_lineal_multiple": regresion.regresion_lineal_multiple,
+    "grafico_regresion": reportes.grafico_regresion,
     "predecir_falla": prediccion.predecir_falla,
     "generar_grafico": reportes.generar_grafico,
     # Si el modelo intenta agregar texto propio al PDF (p. ej. "conclusiones"), se descarta:
@@ -83,6 +114,37 @@ def ejecutar_herramienta(nombre: str, argumentos: str, funciones=None):
         return {"error": f"La herramienta {nombre} falló: {e.__class__.__name__}: {e}"}
 
 
+def _numeros(texto: str) -> set:
+    """Números escritos por el usuario (admite coma o punto decimal)."""
+    return {round(float(n.replace(",", ".")), 6) for n in re.findall(r"-?\d+(?:[.,]\d+)?", texto or "")}
+
+
+def _solo_valores_del_usuario(funcion, texto_usuario: str, campo: str):
+    """Envuelve una herramienta de regresión: descarta los valores para predecir que el
+    modelo de lenguaje propuso pero que el usuario NO escribió (evita cifras inventadas)."""
+    permitidos = _numeros(texto_usuario)
+
+    def envoltura(**args):
+        valor = args.get(campo)
+        if valor in (None, "", {}):
+            args.pop(campo, None)
+            return funcion(**args)
+        candidatos = valor.values() if isinstance(valor, dict) else [valor]
+        try:
+            inventados = [v for v in candidatos if round(float(v), 6) not in permitidos]
+        except (TypeError, ValueError):
+            inventados = list(candidatos)
+        if inventados:
+            args.pop(campo)
+            resultado = funcion(**args)
+            if isinstance(resultado, dict):
+                resultado["aviso_valores"] = ("Se ignoraron valores para predecir que el usuario no indicó; "
+                                              "no reporte ninguna predicción. Si la quiere, pídale los valores.")
+            return resultado
+        return funcion(**args)
+    return envoltura
+
+
 def _crear_cliente():
     from groq import Groq
     if not config.GROQ_API_KEY:
@@ -95,6 +157,12 @@ def consultar_agente(pregunta: str, historial=None, cliente=None, permitir_teleg
     previos {"role": "user"|"assistant", "content": str}."""
     cliente = cliente or _crear_cliente()
     funciones = dict(FUNCIONES)
+    texto_usuario = pregunta + " " + " ".join(m.get("content", "") for m in (historial or [])
+                                               if m.get("role") == "user")
+    funciones["regresion_lineal_simple"] = _solo_valores_del_usuario(
+        regresion.regresion_lineal_simple, texto_usuario, "valor_x")
+    funciones["regresion_lineal_multiple"] = _solo_valores_del_usuario(
+        regresion.regresion_lineal_multiple, texto_usuario, "valores")
     if not permitir_telegram:
         funciones["enviar_telegram"] = lambda **_: {
             "error": "Se alcanzó el límite de envíos a Telegram de esta sesión."}
