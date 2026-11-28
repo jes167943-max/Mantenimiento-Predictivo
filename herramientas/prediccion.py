@@ -22,23 +22,28 @@ RANGO_DATOS = {"temp_aire_c": (22.15, 31.35), "temp_proceso_c": (32.55, 40.65),
 RUTA_MODELOS = os.path.join(os.path.dirname(RUTA_MODELO), "modelos.pkl")
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=2)
+def _leer_pkl(ruta, fecha_archivo):
+    """La fecha de modificación es parte de la clave: si el archivo cambia (nuevo entrenamiento
+    subido con git push), se vuelve a leer sin reiniciar la app."""
+    return joblib.load(ruta)
+
+
 def _cargar_modelos():
     """Modelos de clasificación comparados: regresión logística, árbol de decisión y Random Forest."""
     if not os.path.exists(RUTA_MODELOS):
         return None
-    return joblib.load(RUTA_MODELOS)
+    return _leer_pkl(RUTA_MODELOS, os.path.getmtime(RUTA_MODELOS))
 
 
 def _probabilidad(modelo, X):
     return float(modelo.predict_proba(X)[0, 1])
 
 
-@lru_cache(maxsize=1)
 def _cargar_modelo():
     if not os.path.exists(RUTA_MODELO):
         raise FileNotFoundError("No existe modelos/modelo.pkl. Ejecute: python entrenar_modelo.py")
-    return joblib.load(RUTA_MODELO)
+    return _leer_pkl(RUTA_MODELO, os.path.getmtime(RUTA_MODELO))
 
 
 def _validar(tipo, valores: dict):

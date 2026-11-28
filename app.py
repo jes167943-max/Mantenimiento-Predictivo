@@ -41,13 +41,21 @@ def cargar_datos() -> pd.DataFrame:
     return leer_tabla()
 
 
+RUTA_METRICAS = os.path.join("modelos", "metricas.json")
+
+
 @st.cache_data
-def cargar_metricas():
-    ruta = os.path.join("modelos", "metricas.json")
-    if not os.path.exists(ruta):
-        return None
-    with open(ruta, encoding="utf-8") as f:
+def _leer_metricas(fecha_archivo: float):
+    """La fecha de modificación del archivo forma parte de la clave de la caché: si se suben
+    métricas nuevas (git push), la caché se renueva sola, sin reiniciar la app."""
+    with open(RUTA_METRICAS, encoding="utf-8") as f:
         return json.load(f)
+
+
+def cargar_metricas():
+    if not os.path.exists(RUTA_METRICAS):
+        return None
+    return _leer_metricas(os.path.getmtime(RUTA_METRICAS))
 
 
 try:
