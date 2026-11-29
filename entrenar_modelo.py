@@ -14,6 +14,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
@@ -81,6 +82,7 @@ def _evaluar(modelo, X_tr, y_tr, X_te, y_te, cv):
                          "recall": round(float(recall_score(y_tr, (oof >= t).astype(int))), 4),
                          "f1": round(float(f), 4)}
                         for t, f in zip(umbrales, f1s) if round(t * 100) % 5 == 0]
+    ajuste = None if es_referencia else _diagnostico_ajuste(modelo, X_tr, y_tr, cv)
     modelo.fit(X_tr, y_tr)
     p = modelo.predict_proba(X_te)[:, 1]
     fpr, tpr, _ = roc_curve(y_te, p)
@@ -102,9 +104,31 @@ def _evaluar(modelo, X_tr, y_tr, X_te, y_te, cv):
         "f1_umbral_ajustado": (None if umbral is None else
                                round(float(f1_score(y_te, (p >= umbral).astype(int))), 4)),
         "curva_umbral_validacion": None if umbral is None else curva_umbral,
+        "ajuste": None if ajuste is None else {
+            **ajuste, "f1_prueba": round(float(f1_score(y_te, pred)), 4),
+            "prueba_confirma_validacion": bool(abs(f1_score(y_te, pred) - ajuste["f1_validacion_cruzada_media"]) <= 0.05)},
         "curva_roc": _reducir(fpr, tpr, "fpr", "tpr"),
         "curva_pr": _reducir(rec, prec, "recall", "precision"),
     }
+
+
+def _diagnostico_ajuste(modelo, X_tr, y_tr, cv):
+    """Sobreajuste y subajuste (curso, diap. 13 y 28): F1 en entrenamiento frente a F1 en validación
+    cruzada; la desviación entre particiones mide la estabilidad del modelo."""
+    f1_tr = f1_score(y_tr, clone(modelo).fit(X_tr, y_tr).predict(X_tr))
+    f1_cv = cross_val_score(clone(modelo), X_tr, y_tr, cv=cv, scoring="f1")
+    brecha = f1_tr - f1_cv.mean()
+    if f1_tr < 0.5 and f1_cv.mean() < 0.5:
+        estado = "Subajuste: desempeño bajo en entrenamiento y en validación (modelo demasiado simple)."
+    elif brecha > 0.10:
+        estado = ("Sobreajuste: mucho mejor en entrenamiento que en validación (memoriza parte de los datos de "
+                  "entrenamiento).")
+    else:
+        estado = "Buen ajuste: desempeño consistente en datos no vistos."
+    return {"f1_entrenamiento": round(float(f1_tr), 4), "f1_validacion_cruzada_media": round(float(f1_cv.mean()), 4),
+            "f1_validacion_cruzada_desv": round(float(f1_cv.std()), 4),
+            "f1_por_particion": [round(float(v), 4) for v in f1_cv], "brecha": round(float(brecha), 4),
+            "diagnostico": estado}
 
 
 def _reducir(x, y, nx, ny, n=60):
@@ -134,6 +158,7 @@ def comparar_modelos(X, y, X_tr, X_te, y_tr, y_te, cv):
     finales = {n: m.fit(X, y) for n, m in candidatos.items() if n not in ("Random Forest", REFERENCIA)}
 
     arbol = finales["Árbol de decisión"]
+    sin_limite = _diagnostico_ajuste(DecisionTreeClassifier(random_state=SEMILLA), X_tr, y_tr, cv)
     fig, ax = plt.subplots(figsize=(16, 7), dpi=110)
     plot_tree(arbol, max_depth=2, feature_names=[NOMBRES_VARIABLES.get(v, v) for v in VARIABLES],
               class_names=["Sin falla", "Falla"], filled=True, rounded=True, fontsize=9, impurity=False,
@@ -159,6 +184,8 @@ def comparar_modelos(X, y, X_tr, X_te, y_tr, y_te, cv):
                                      "pesos_de_clase": rejilla.best_params_["class_weight"] or "ninguno"},
                       "f1_validacion_cruzada": round(float(rejilla.best_score_), 4),
                       "combinaciones_probadas": int(len(rejilla.cv_results_["params"])),
+                      "contraste_sin_limite": {"descripcion": "Árbol sin límite de profundidad ni poda",
+                                               **sin_limite},
                       "profundidad": int(arbol.get_depth()), "hojas": int(arbol.get_n_leaves()),
                       "reglas_principales": export_text(arbol, feature_names=VARIABLES, max_depth=2)}}, finales
 
@@ -271,6 +298,13 @@ def main():
               f"{r['pr_auc']:>8.3f}"
               f"{str(mc['verdaderos_positivos']) + '/' + str(r['fallas_en_prueba']):>9}{mc['falsos_positivos']:>9}")
     print(f"Árbol de decisión elegido por validación cruzada: {metricas['arbol']['parametros']}")
+    print("\n=== SOBREAJUSTE Y ESTABILIDAD (F1 en entrenamiento vs. validación cruzada de 5 particiones) ===")
+    filas = [(n, r["ajuste"]) for n, r in metricas["comparacion_modelos"].items() if r.get("ajuste")]
+    filas.append(("Árbol sin límite (contraste)", metricas["arbol"]["contraste_sin_limite"]))
+    for nombre, a in filas:
+        prueba = f" | prueba {a['f1_prueba']:.3f}" if "f1_prueba" in a else ""
+        print(f"{nombre:<30} entren. {a['f1_entrenamiento']:.3f} | valid. {a['f1_validacion_cruzada_media']:.3f} "
+              f"± {a['f1_validacion_cruzada_desv']:.3f}{prueba} | {a['diagnostico'].split(':')[0]}")
     rl = metricas["regresion_lineal"]
     print(f"\n=== REGRESIÓN (valor numérico): predecir {rl['variable_y']} (20 % de prueba) ===")
     print(f"{'Modelo':<34}{'MAE':>8}{'RMSE':>8}{'R²':>8}{'R² aj.':>8}")

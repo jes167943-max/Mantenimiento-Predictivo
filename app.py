@@ -296,7 +296,8 @@ with tab_reg:
         izq, der = st.columns(2)
         with izq:
             st.markdown(f"**Regresión lineal simple** · `{simple['ecuacion']}`")
-            st.caption(simple["coeficientes"][0]["interpretacion"] + " " + simple["interpretacion_r2"])
+            st.caption(simple["coeficientes"][0]["interpretacion"] + " " + simple["interpretacion_r2"]
+                       + f" R² en entrenamiento: {simple['r2_entrenamiento']:.3f}. " + simple["diagnostico_ajuste"])
             muestra = df[[x_simple, y_reg]].astype(float).dropna().sample(1500, random_state=1)
             puntos = alt.Chart(muestra).mark_circle(size=12, opacity=0.35, color=GRIS).encode(
                 x=alt.X(f"{x_simple}:Q", title=nombres_reg[x_simple], scale=alt.Scale(zero=False)),
@@ -405,6 +406,25 @@ with tab_datos:
                     "de ventana (por ejemplo, potencia fuera de 3 500 a 9 000 W). Por eso el árbol y el Random "
                     "Forest las detectan mucho mejor. La regresión lineal no se usa aquí: predice valores "
                     "numéricos (pestaña Regresión lineal).")
+        filas_aj = [(n, r["ajuste"]) for n, r in metricas["comparacion_modelos"].items() if r.get("ajuste")]
+        if filas_aj:
+            with st.expander("🔍 Sobreajuste y estabilidad: entrenamiento vs. validación cruzada"):
+                if metricas.get("arbol", {}).get("contraste_sin_limite"):
+                    filas_aj.append(("Árbol sin límite (contraste)", metricas["arbol"]["contraste_sin_limite"]))
+                aj = pd.DataFrame([{"Modelo": n, "F1 entrenamiento": a["f1_entrenamiento"],
+                                    "F1 validación cruzada": a["f1_validacion_cruzada_media"],
+                                    "Desv. entre particiones": a["f1_validacion_cruzada_desv"],
+                                    "F1 prueba": a.get("f1_prueba"), "Diagnóstico": a["diagnostico"].split(":")[0]}
+                                   for n, a in filas_aj])
+                st.dataframe(aj, hide_index=True, width="stretch",
+                             column_config={c: st.column_config.NumberColumn(format="%.3f") for c in
+                                            ("F1 entrenamiento", "F1 validación cruzada", "Desv. entre particiones",
+                                             "F1 prueba")})
+                st.caption("Sobreajuste: mucho mejor en entrenamiento que en validación (memoriza ruido). Subajuste: "
+                           "bajo en ambos (modelo demasiado simple). La desviación entre las 5 particiones mide la "
+                           "estabilidad. El árbol sin límite llega a F1 = 1 en entrenamiento pero cae en validación; el "
+                           "árbol elegido por validación cruzada lo corrige. Random Forest memoriza el entrenamiento, "
+                           "pero su validación y su prueba coinciden: generaliza de forma estable.")
         if os.path.exists(os.path.join("modelos", "arbol.png")):
             with st.expander("🌳 Ver las primeras reglas del árbol de decisión"):
                 st.image(os.path.join("modelos", "arbol.png"))

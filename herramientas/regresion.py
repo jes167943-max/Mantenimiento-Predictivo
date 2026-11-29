@@ -126,6 +126,7 @@ def ajustar(y, x, df=None):
     pred = modelo.predict(te[x])
     base = DummyRegressor(strategy="mean").fit(tr[x], tr[y]).predict(te[x])
     m = _metricas(te[y], pred, p=len(x))
+    r2_tr = float(r2_score(tr[y], modelo.predict(tr[x])))
     desc_y, u_y = VARIABLES_REGRESION[y]
 
     coeficientes = []
@@ -145,6 +146,11 @@ def ajustar(y, x, df=None):
         "coeficientes": coeficientes,
         "registros_entrenamiento": int(len(tr)), "registros_prueba": int(len(te)),
         "metricas_prueba": m,
+        "r2_entrenamiento": round(r2_tr, 4),
+        "diagnostico_ajuste": ("Buen ajuste: R² similar en entrenamiento y en prueba."
+                               if abs(r2_tr - m["r2"]) <= 0.05 else
+                               "Posible sobreajuste: R² mucho mayor en entrenamiento que en prueba."
+                               if r2_tr - m["r2"] > 0.05 else "R² mayor en prueba que en entrenamiento."),
         "modelo_base_promedio": {"mae": m_base["mae"], "rmse": m_base["rmse"], "r2": m_base["r2"]},
         "mejora_mae_vs_base_pct": round(100 * (1 - m["mae"] / m_base["mae"]), 1) if m_base["mae"] else None,
         "interpretacion_r2": f"El modelo explica el {100 * m['r2']:.1f} % de la variación de "

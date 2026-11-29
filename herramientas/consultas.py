@@ -197,7 +197,8 @@ def detalle_modelo_clasificacion(modelo: str = "regresion_logistica") -> dict:
                                                                    "exactitud", "roc_auc", "pr_auc")},
               "matriz_confusion": r["matriz_confusion"], "fallas_en_prueba": r["fallas_en_prueba"],
               "umbral_ajustado_validacion_cruzada": r["umbral_ajustado"],
-              "f1_con_umbral_ajustado": r["f1_umbral_ajustado"]}
+              "f1_con_umbral_ajustado": r["f1_umbral_ajustado"],
+              "sobreajuste_y_estabilidad": r.get("ajuste")}
     if modelo == "regresion_logistica":
         salida["formula"] = "p(falla) = 1 / (1 + e^(−z)), con z = β0 + β1·X1 + … + βp·Xp"
         salida["coeficientes_estandarizados"] = m.get("coeficientes_logistica", {})

@@ -46,7 +46,7 @@
     "sin_falla_con_estimacion_oob_pct": 100.0,
     "uso": "Con class_weight='balanced', scikit-learn sortea las muestras bootstrap según su peso: las fallas (peso alto) entran en casi todas las muestras y casi nunca quedan fuera de bolsa, así que la estimación OOB no puede evaluar la detección de fallas. Por eso el modelo se valida con validación cruzada estratificada y con el 20 % de prueba."
   },
-  "fecha_entrenamiento": "2026-11-28 18:00",
+  "fecha_entrenamiento": "2026-11-28 18:55",
   "modelo": "RandomForestClassifier (200 árboles, class_weight='balanced')",
   "comparacion_modelos": {
     "Referencia (siempre «sin falla»)": {
@@ -67,6 +67,7 @@
       "umbral_ajustado": null,
       "f1_umbral_ajustado": null,
       "curva_umbral_validacion": null,
+      "ajuste": null,
       "curva_roc": [
         {
           "fpr": 0.0,
@@ -221,6 +222,22 @@
           "f1": 0.0433
         }
       ],
+      "ajuste": {
+        "f1_entrenamiento": 0.3812,
+        "f1_validacion_cruzada_media": 0.3784,
+        "f1_validacion_cruzada_desv": 0.0478,
+        "f1_por_particion": [
+          0.4,
+          0.4444,
+          0.4,
+          0.3143,
+          0.3333
+        ],
+        "brecha": 0.0028,
+        "diagnostico": "Subajuste: desempeño bajo en entrenamiento y en validación (modelo demasiado simple).",
+        "f1_prueba": 0.2697,
+        "prueba_confirma_validacion": false
+      },
       "curva_roc": [
         {
           "fpr": 0.0,
@@ -839,6 +856,22 @@
           "f1": 0.7092
         }
       ],
+      "ajuste": {
+        "f1_entrenamiento": 0.9002,
+        "f1_validacion_cruzada_media": 0.8921,
+        "f1_validacion_cruzada_desv": 0.0189,
+        "f1_por_particion": [
+          0.9231,
+          0.8687,
+          0.88,
+          0.902,
+          0.8868
+        ],
+        "brecha": 0.0081,
+        "diagnostico": "Buen ajuste: desempeño consistente en datos no vistos.",
+        "f1_prueba": 0.8819,
+        "prueba_confirma_validacion": true
+      },
       "curva_roc": [
         {
           "fpr": 0.0,
@@ -1033,6 +1066,22 @@
           "f1": 0.4244
         }
       ],
+      "ajuste": {
+        "f1_entrenamiento": 0.9748,
+        "f1_validacion_cruzada_media": 0.839,
+        "f1_validacion_cruzada_desv": 0.0138,
+        "f1_por_particion": [
+          0.8649,
+          0.8269,
+          0.8333,
+          0.8411,
+          0.8288
+        ],
+        "brecha": 0.1358,
+        "diagnostico": "Sobreajuste: mucho mejor en entrenamiento que en validación (memoriza parte de los datos de entrenamiento).",
+        "f1_prueba": 0.8382,
+        "prueba_confirma_validacion": true
+      },
       "curva_roc": [
         {
           "fpr": 0.0,
@@ -1529,6 +1578,21 @@
     },
     "f1_validacion_cruzada": 0.8921,
     "combinaciones_probadas": 252,
+    "contraste_sin_limite": {
+      "descripcion": "Árbol sin límite de profundidad ni poda",
+      "f1_entrenamiento": 1.0,
+      "f1_validacion_cruzada_media": 0.8239,
+      "f1_validacion_cruzada_desv": 0.0315,
+      "f1_por_particion": [
+        0.8421,
+        0.7636,
+        0.8302,
+        0.8288,
+        0.8545
+      ],
+      "brecha": 0.1761,
+      "diagnostico": "Sobreajuste: mucho mejor en entrenamiento que en validación (memoriza parte de los datos de entrenamiento)."
+    },
     "profundidad": 5,
     "hojas": 11,
     "reglas_principales": "|--- sobreesfuerzo <= 10998.50\n|   |--- potencia_w <= 9003.95\n|   |   |--- potencia_w <= 3496.10\n|   |   |   |--- class: 1\n|   |   |--- potencia_w >  3496.10\n|   |   |   |--- truncated branch of depth 3\n|   |--- potencia_w >  9003.95\n|   |   |--- class: 1\n|--- sobreesfuerzo >  10998.50\n|   |--- tipo_L <= 0.50\n|   |   |--- sobreesfuerzo <= 12128.50\n|   |   |   |--- truncated branch of depth 3\n|   |   |--- sobreesfuerzo >  12128.50\n|   |   |   |--- class: 1\n|   |--- tipo_L >  0.50\n|   |   |--- class: 1\n"

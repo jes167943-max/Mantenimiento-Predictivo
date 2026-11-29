@@ -48,7 +48,8 @@ B) CLASIFICACIÓN = predecir si la máquina fallará (0/1): regresión logístic
    Random Forest (modelo principal del simulador), comparados con una referencia que siempre predice
    «sin falla». Para comparar usa comparar_modelos; para explicar uno (coeficientes y odds ratio de
    la logística, reglas del árbol, importancia del Random Forest) usa detalle_modelo_clasificacion.
-   Métricas: recall, precisión, F1, especificidad, ROC AUC y PR AUC.
+   Métricas: recall, precisión, F1, especificidad, ROC AUC y PR AUC. Para sobreajuste, subajuste y
+   estabilidad usa "sobreajuste_y_estabilidad" (F1 en entrenamiento, en validación cruzada y en prueba).
 No inventes métricas: todas salen de las herramientas.
 C) Si piden EXPLICAR un modelo (logística, árbol, Random Forest, regresión lineal), consulta siempre su
    herramienta y explícalo con sus resultados reales: no uses ejemplos hipotéticos con números (por ejemplo,

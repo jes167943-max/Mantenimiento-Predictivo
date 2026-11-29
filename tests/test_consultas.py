@@ -83,3 +83,13 @@ def test_random_forest_permutacion_y_oob():
     assert oob["fallas_con_estimacion_oob"] <= oob["fallas_entrenamiento"] == 271
     arbol = c.detalle_modelo_clasificacion("arbol_decision")["arbol"]["parametros"]
     assert "poda_ccp_alpha" in arbol and "minimo_para_dividir" in arbol
+
+
+def test_sobreajuste_y_estabilidad():
+    arbol = c.detalle_modelo_clasificacion("arbol_decision")
+    aj = arbol["sobreajuste_y_estabilidad"]
+    assert aj["f1_entrenamiento"] >= aj["f1_validacion_cruzada_media"] - 0.05
+    assert aj["diagnostico"].startswith("Buen ajuste")
+    sin_limite = arbol["arbol"]["contraste_sin_limite"]
+    assert sin_limite["f1_entrenamiento"] == 1.0 and sin_limite["diagnostico"].startswith("Sobreajuste")
+    assert c.detalle_modelo_clasificacion("regresion_logistica")["sobreajuste_y_estabilidad"]["diagnostico"].startswith("Subajuste")
